@@ -1116,3 +1116,106 @@ h1, h2, h3, h4, .game-title {
     height: 78px;
   }
 }
+
+/* ==========================================================================
+   Nombre de jugador y tabla de récords
+   ========================================================================== */
+.top-record-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background-color: var(--beige-claro);
+  border: 1.5px solid var(--dorado-calido);
+  color: var(--verde-oliva);
+  font-size: 0.86rem;
+  font-weight: 700;
+  padding: 5px 14px;
+  border-radius: 999px;
+  margin-bottom: 12px;
+}
+
+.player-name-field {
+  margin: 0 auto 14px;
+  max-width: 300px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.player-name-field .section-label {
+  margin-bottom: 2px;
+}
+
+.text-input {
+  width: 100%;
+  padding: 9px 14px;
+  border-radius: 999px;
+  border: 2px solid var(--verde-salvia);
+  background-color: var(--beige-claro);
+  color: var(--gris-calido);
+  font-family: 'Nunito', sans-serif;
+  font-weight: 700;
+  font-size: 0.95rem;
+  text-align: center;
+  outline: none;
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.text-input:focus {
+  border-color: var(--terracota);
+  background-color: var(--crema);
+}
+
+.records-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 18px;
+  text-align: left;
+}
+
+.record-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background-color: var(--beige-claro);
+  border: 1.5px solid var(--verde-salvia);
+  border-radius: 14px;
+  padding: 10px 14px;
+  font-size: 0.92rem;
+}
+
+.record-item.first-place {
+  background-color: var(--crema);
+  border-color: var(--dorado-calido);
+  box-shadow: 0 4px 12px rgba(217, 178, 111, 0.22);
+}
+
+.record-rank {
+  font-family: 'Comfortaa', sans-serif;
+  font-weight: 700;
+  color: var(--terracota);
+  min-width: 28px;
+}
+
+.record-name {
+  flex: 1;
+  font-weight: 700;
+  color: var(--verde-oliva);
+}
+
+.record-score {
+  font-family: 'Comfortaa', sans-serif;
+  font-weight: 700;
+  color: var(--gris-calido);
+}
+
+.game-end-record {
+  font-family: 'Comfortaa', sans-serif;
+  font-weight: 700;
+  font-size: 0.92rem;
+  color: var(--terracota);
+  margin-bottom: 12px;
+}

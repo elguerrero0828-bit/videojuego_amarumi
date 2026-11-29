@@ -362,17 +362,22 @@ class ArtSVG {
 /* ==========================================================================
    Gestor de Audio con Web Audio API (música lo-fi acústica y efectos)
    ========================================================================== */
+/* ==========================================================================
+   Gestor de Audio con Web Audio API (jazz instrumental cálido con saxofón)
+   ========================================================================== */
 class AudioManager {
   constructor() {
     this.ctx = null;
     this.masterGain = null;
     this.musicGain = null;
+    this.reverbSend = null;
     this.sfxGain = null;
     this.started = false;
     this.muted = localStorage.getItem('amarumi_muted') === 'true';
     this.volume = parseFloat(localStorage.getItem('amarumi_volume') || '0.65');
     this.currentTheme = 'marimba';
     this.stepIndex = 0;
+    this.barIndex = 0;
     this.loopTimer = null;
   }
 
@@ -391,7 +396,24 @@ class AudioManager {
     this.musicGain = this.ctx.createGain();
     this.sfxGain = this.ctx.createGain();
 
-    this.musicGain.gain.value = 0.42;
+    // Cámara de eco cálida tipo club acústico para el saxofón y el piano
+    this.reverbSend = this.ctx.createGain();
+    this.reverbSend.gain.value = 0.28;
+    const delayNode = this.ctx.createDelay();
+    delayNode.delayTime.value = 0.26;
+    const feedback = this.ctx.createGain();
+    feedback.gain.value = 0.24;
+    const dampFilter = this.ctx.createBiquadFilter();
+    dampFilter.type = 'lowpass';
+    dampFilter.frequency.value = 1750;
+
+    this.reverbSend.connect(delayNode);
+    delayNode.connect(dampFilter);
+    dampFilter.connect(feedback);
+    feedback.connect(delayNode);
+    dampFilter.connect(this.musicGain);
+
+    this.musicGain.gain.value = 0.45;
     this.sfxGain.gain.value = 0.72;
 
     this.musicGain.connect(this.masterGain);
@@ -428,15 +450,79 @@ class AudioManager {
 
   startMusicLoop() {
     if (this.loopTimer) clearInterval(this.loopTimer);
-    // 88 BPM -> semicorchea/corchea suave cada ~340ms
-    const stepMs = 340;
+    // ~84 BPM en corcheas de jazz suave (con ligero swing en pasos impares)
+    const stepMs = 355;
     this.loopTimer = setInterval(() => {
       if (!this.ctx || this.ctx.state !== 'running' || this.muted) return;
-      this.playMusicStep(this.stepIndex);
+      const swingDelay = (this.stepIndex % 2 === 1) ? 0.032 : 0;
+      this.playJazzStep(this.stepIndex, this.barIndex, swingDelay);
       this.stepIndex = (this.stepIndex + 1) % 16;
+      if (this.stepIndex === 0) {
+        this.barIndex = (this.barIndex + 1) % 4;
+      }
     }, stepMs);
   }
 
+  /**
+   * Sintetiza una nota cálida de saxofón tenor/alto con caña, filtro expresivo y vibrato
+   */
+  playSaxophoneNote(freq, duration = 0.65, gainVal = 0.14, delay = 0) {
+    if (!this.ctx || this.muted || !freq) return;
+    const now = this.ctx.currentTime + delay;
+
+    const osc1 = this.ctx.createOscillator();
+    const osc2 = this.ctx.createOscillator();
+    osc1.type = 'sawtooth';
+    osc2.type = 'triangle';
+    osc1.frequency.setValueAtTime(freq * 0.992, now);
+    osc1.frequency.exponentialRampToValueAtTime(freq, now + 0.045);
+    osc2.frequency.setValueAtTime(freq, now);
+
+    // Vibrato sutil de saxofonista
+    const lfo = this.ctx.createOscillator();
+    const lfoGain = this.ctx.createGain();
+    lfo.frequency.value = 5.2;
+    lfoGain.gain.setValueAtTime(0.5, now);
+    lfoGain.gain.linearRampToValueAtTime(4.8, now + Math.min(0.25, duration * 0.5));
+    lfo.connect(lfoGain);
+    lfoGain.connect(osc1.frequency);
+    lfoGain.connect(osc2.frequency);
+
+    // Filtro resonante cálido que imita la embocadura del saxofón
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.Q.value = 2.4;
+    filter.frequency.setValueAtTime(480, now);
+    filter.frequency.exponentialRampToValueAtTime(1700, now + 0.09);
+    filter.frequency.exponentialRampToValueAtTime(860, now + duration);
+
+    const amp = this.ctx.createGain();
+    amp.gain.setValueAtTime(0.0001, now);
+    amp.gain.linearRampToValueAtTime(gainVal, now + 0.055);
+    amp.gain.setValueAtTime(gainVal * 0.86, now + Math.max(0.08, duration * 0.7));
+    amp.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+    const subMix = this.ctx.createGain();
+    subMix.gain.value = 0.55;
+
+    osc1.connect(subMix);
+    osc2.connect(filter);
+    subMix.connect(filter);
+    filter.connect(amp);
+    amp.connect(this.musicGain);
+    if (this.reverbSend) amp.connect(this.reverbSend);
+
+    osc1.start(now);
+    osc2.start(now);
+    lfo.start(now);
+    osc1.stop(now + duration + 0.04);
+    osc2.stop(now + duration + 0.04);
+    lfo.stop(now + duration + 0.04);
+  }
+
+  /**
+   * Acorde de piano eléctrico cálido (Rhodes) o campana/pad según ocasión
+   */
   playTone(freq, duration, type = 'sine', gainVal = 0.15, dest = 'music', delay = 0) {
     if (!this.ctx || this.muted) return;
     const now = this.ctx.currentTime + delay;
@@ -457,10 +543,11 @@ class AudioManager {
     osc.stop(now + duration + 0.03);
   }
 
-  playSoftBrush(delay = 0) {
+  playSoftBrush(delay = 0, accent = false) {
     if (!this.ctx || this.muted) return;
     const now = this.ctx.currentTime + delay;
-    const bufferSize = this.ctx.sampleRate * 0.045;
+    const dur = accent ? 0.08 : 0.05;
+    const bufferSize = Math.floor(this.ctx.sampleRate * dur);
     const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
     const data = buffer.getChannelData(0);
     for (let i = 0; i < bufferSize; i++) {
@@ -471,12 +558,12 @@ class AudioManager {
     noise.buffer = buffer;
 
     const filter = this.ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.value = 3200;
+    filter.type = 'highpass';
+    filter.frequency.value = accent ? 4200 : 2800;
 
     const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(0.035, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+    gain.gain.setValueAtTime(accent ? 0.045 : 0.025, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
 
     noise.connect(filter);
     filter.connect(gain);
@@ -484,56 +571,52 @@ class AudioManager {
     noise.start(now);
   }
 
-  playMusicStep(step) {
-    // Progresión cálida Fmaj7 - Em7 - Dm7 - Cmaj7
-    const acordes = [
-      [174.61, 220.0, 261.63, 329.63], // Fmaj7
-      [164.81, 196.0, 246.94, 293.66], // Em7
-      [146.83, 174.61, 220.0, 261.63], // Dm7
-      [130.81, 164.81, 196.0, 246.94]  // Cmaj7
+  playJazzStep(step, bar, delay = 0) {
+    // Progresión jazz ii - V - I - VI7 en Fa mayor (Gm9 - C13 - Fmaj9 - Dm9)
+    const progresion = [
+      { bass: [98.0, 116.54, 146.83, 130.81], chord: [196.0, 233.08, 293.66, 349.23, 440.0] }, // Gm9
+      { bass: [130.81, 146.83, 164.81, 174.61], chord: [196.0, 233.08, 293.66, 329.63, 440.0] }, // C13
+      { bass: [87.31, 110.0, 130.81, 164.81], chord: [174.61, 220.0, 261.63, 329.63, 392.0] },   // Fmaj9
+      { bass: [146.83, 130.81, 110.0, 103.83], chord: [174.61, 220.0, 261.63, 329.63, 392.0] }  // Dm9 / A7alt
     ];
-    const acorde = acordes[Math.floor(step / 4)];
+    const compas = progresion[Math.floor(step / 4)];
+    const beatInBar = step % 4;
 
-    // Bajo suave en cada tiempo fuerte
-    if (step % 4 === 0) {
-      this.playTone(acorde[0] / 2, 0.85, 'sine', 0.18, 'music');
-      // Piano acorde suave
-      acorde.forEach((f, idx) => {
-        const tipo = this.currentTheme === 'boda' ? 'triangle' : 'sine';
-        this.playTone(f, 0.95, tipo, 0.055, 'music', idx * 0.02);
+    // Contrabajo caminante (walking bass)
+    const bassFreq = compas.bass[beatInBar];
+    this.playTone(bassFreq, 0.42, 'triangle', 0.13, 'music', delay);
+
+    // Piano Rhodes con síncopa jazz suave
+    if (beatInBar === 0 || beatInBar === 2) {
+      const pianoType = this.currentTheme === 'boda' ? 'triangle' : 'sine';
+      compas.chord.forEach((f, idx) => {
+        this.playTone(f, 0.72, pianoType, 0.038, 'music', delay + idx * 0.015);
       });
     }
 
-    // Percusión ligera tipo lo-fi
-    if (step % 2 === 1) {
-      this.playSoftBrush();
+    // Escobillas de batería jazz (swing)
+    this.playSoftBrush(delay, beatInBar === 1 || beatInBar === 3);
+
+    // Frases instrumentales de saxofón adaptadas a cada ocasión
+    const frasesSax = {
+      0: [587.33, null, 659.25, 698.46, 659.25, null, 523.25, null, 440.0, 523.25, 587.33, null, 523.25, null, null, null],
+      1: [698.46, null, 659.25, 587.33, 523.25, null, 440.0, null, 466.16, 523.25, 587.33, 659.25, 523.25, null, null, null],
+      2: [523.25, 587.33, 659.25, null, 783.99, null, 698.46, 659.25, 587.33, null, 523.25, 440.0, 440.0, null, null, null],
+      3: [440.0, null, 523.25, 587.33, 659.25, null, 587.33, 523.25, 466.16, null, 440.0, 392.0, 349.23, null, null, null]
+    };
+
+    const frase = frasesSax[bar % 4];
+    const saxFreq = frase[step];
+    if (saxFreq) {
+      const dur = frase[(step + 1) % 16] ? 0.36 : 0.78;
+      this.playSaxophoneNote(saxFreq, dur, 0.125, delay);
     }
 
-    // Melodía característica según la ocasión
-    const pentatonica = [523.25, 587.33, 659.25, 783.99, 880.0];
-    if (this.currentTheme === 'navidad') {
-      // Campanitas cristalinas
-      if (step % 2 === 0) {
-        const nota = pentatonica[(step * 2) % pentatonica.length];
-        this.playTone(nota * 1.5, 0.55, 'sine', 0.06, 'music');
-      }
-    } else if (this.currentTheme === 'boda') {
-      // Pads cálidos sostenidos
-      if (step % 4 === 2) {
-        this.playTone(acorde[2] * 2, 1.1, 'triangle', 0.045, 'music');
-      }
-    } else if (this.currentTheme === 'cuna') {
-      // Arpa/caja musical suave
-      if (step % 2 === 0) {
-        const nota = acorde[step % 4] * 2;
-        this.playTone(nota, 0.6, 'sine', 0.07, 'music');
-      }
-    } else {
-      // Marimba / piano acústico cálido
-      if (step % 2 === 0 || step === 7 || step === 15) {
-        const nota = pentatonica[(step + (this.currentTheme === 'celebracion' ? 2 : 0)) % pentatonica.length];
-        this.playTone(nota, 0.28, 'triangle', 0.08, 'music');
-      }
+    // Detalles temáticos sutiles por ocasión (campanitas en Navidad, arpa en Baby shower)
+    if (this.currentTheme === 'navidad' && step % 4 === 0) {
+      this.playTone(compas.chord[3] * 2, 0.45, 'sine', 0.035, 'music', delay + 0.05);
+    } else if (this.currentTheme === 'cuna' && step % 4 === 2) {
+      this.playTone(compas.chord[2] * 2, 0.55, 'sine', 0.035, 'music', delay);
     }
   }
 
@@ -651,186 +734,635 @@ class TileMap {
     };
   }
 
-  draw(ctx, camX, camY, viewW, viewH, timeSec) {
+  drawSkyAndMountains3D(ctx, viewW, viewH, focusX) {
+    // Cielo realista de hora dorada en la sabana
+    const grad = ctx.createLinearGradient(0, 0, 0, viewH * 0.45);
+    grad.addColorStop(0, PALETA.crema);
+    grad.addColorStop(0.45, PALETA.rosadoEmpolvado);
+    grad.addColorStop(1, PALETA.salmonSuave);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, viewW, viewH);
+
+    // Sol cálido con halo atmosférico
+    const sunX = viewW * 0.78 - focusX * 0.04;
+    const sunY = viewH * 0.14;
+    const sunGlow = ctx.createRadialGradient(sunX, sunY, 8, sunX, sunY, 115);
+    sunGlow.addColorStop(0, 'rgba(250, 245, 236, 0.95)');
+    sunGlow.addColorStop(0.32, 'rgba(217, 178, 111, 0.5)');
+    sunGlow.addColorStop(1, 'rgba(218, 141, 115, 0)');
+    ctx.fillStyle = sunGlow;
+    ctx.beginPath();
+    ctx.arc(sunX, sunY, 115, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Nubes suaves de atardecer
+    ctx.fillStyle = 'rgba(250, 245, 236, 0.45)';
+    for (let i = 0; i < 4; i++) {
+      const cx = ((i * 290 - focusX * 0.03) % (viewW + 240) + viewW + 240) % (viewW + 240) - 120;
+      const cy = viewH * (0.09 + (i % 2) * 0.05);
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, 46, 12, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx + 28, cy + 3, 32, 9, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Tres cordilleras lejanas de Chía con neblina atmosférica
+    const layers = [
+      { y: viewH * 0.22, par: 0.04, amp: 32, col: 'rgba(168, 181, 162, 0.5)' },
+      { y: viewH * 0.25, par: 0.07, amp: 26, col: 'rgba(88, 94, 62, 0.34)' },
+      { y: viewH * 0.28, par: 0.10, amp: 18, col: 'rgba(88, 94, 62, 0.56)' }
+    ];
+    for (const lay of layers) {
+      const pxShift = -(focusX * lay.par) % 240;
+      ctx.fillStyle = lay.col;
+      ctx.beginPath();
+      ctx.moveTo(0, lay.y + 90);
+      for (let x = -240; x <= viewW + 240; x += 120) {
+        ctx.lineTo(x + pxShift + 60, lay.y - lay.amp - ((Math.abs(x) / 120) % 2) * 18);
+        ctx.lineTo(x + pxShift + 120, lay.y + 12);
+      }
+      ctx.lineTo(viewW, lay.y + 90);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  drawGround3D(ctx, proj) {
     const ts = this.tileSize;
-    const startCol = Math.max(0, Math.floor(camX / ts));
-    const endCol = Math.min(this.cols - 1, Math.ceil((camX + viewW) / ts));
-    const startRow = Math.max(0, Math.floor(camY / ts));
-    const endRow = Math.min(this.rows - 1, Math.ceil((camY + viewH) / ts));
-
-    // Fondo hora dorada
-    ctx.fillStyle = PALETA.verdeSalvia;
-    ctx.fillRect(camX, camY, viewW, viewH);
-
-    // Dibujo de baldosas visibles
-    for (let y = startRow; y <= endRow; y++) {
-      for (let x = startCol; x <= endCol; x++) {
+    for (let y = 0; y < this.rows; y++) {
+      for (let x = 0; x < this.cols; x++) {
         const t = this.grid[y][x];
-        const px = x * ts;
-        const py = y * ts;
-
-        // Base pasto sabanero
-        ctx.fillStyle = (x + y) % 2 === 0 ? PALETA.verdeSalvia : '#9fb098';
-        ctx.fillRect(px, py, ts, ts);
+        const x0 = x * ts;
+        const y0 = y * ts;
+        const p00 = proj(x0, y0, 0);
+        const p10 = proj(x0 + ts, y0, 0);
+        const p11 = proj(x0 + ts, y0 + ts, 0);
+        const p01 = proj(x0, y0 + ts, 0);
 
         if (t === 1) {
-          // Camino cálido con adoquines suaves
-          ctx.fillStyle = PALETA.beigeClaro;
-          ctx.fillRect(px, py, ts, ts);
-          ctx.fillStyle = '#eadfcf';
-          ctx.beginPath();
-          ctx.roundRect(px + 4, py + 5, 18, 14, 5);
-          ctx.roundRect(px + 25, py + 24, 18, 16, 5);
-          ctx.fill();
+          ctx.fillStyle = '#e7dccb';
         } else if (t === 2) {
-          // Plaza central artesanal
           ctx.fillStyle = PALETA.crema;
-          ctx.fillRect(px, py, ts, ts);
-          ctx.strokeStyle = 'rgba(217, 178, 111, 0.35)';
-          ctx.lineWidth = 1;
-          ctx.strokeRect(px + 2, py + 2, ts - 4, ts - 4);
         } else if (t === 8) {
-          // Cielo de atardecer y montañas lejanas de Chía
-          if (y < 2) {
-            const grad = ctx.createLinearGradient(0, 0, 0, ts * 2);
-            grad.addColorStop(0, PALETA.crema);
-            grad.addColorStop(0.55, PALETA.rosadoEmpolvado);
-            grad.addColorStop(1, PALETA.salmonSuave);
-            ctx.fillStyle = grad;
-            ctx.fillRect(px, py, ts, ts);
+          ctx.fillStyle = PALETA.verdeOliva;
+        } else {
+          ctx.fillStyle = (x + y) % 2 === 0 ? PALETA.verdeSalvia : '#9eb097';
+        }
 
-            if (y === 1) {
+        ctx.beginPath();
+        ctx.moveTo(p00.x, p00.y);
+        ctx.lineTo(p10.x, p10.y);
+        ctx.lineTo(p11.x, p11.y);
+        ctx.lineTo(p01.x, p01.y);
+        ctx.closePath();
+        ctx.fill();
+
+        if (t === 1) {
+          // Adoquines escalonados realistas
+          const stones = [
+            { ox: 0.28, oy: 0.3, rx: 9, ry: 5, col: PALETA.beigeClaro },
+            { ox: 0.72, oy: 0.32, rx: 8, ry: 4.5, col: '#efe6d8' },
+            { ox: 0.5, oy: 0.72, rx: 10, ry: 5, col: PALETA.beigeClaro }
+          ];
+          for (const st of stones) {
+            const pc = proj(x0 + ts * st.ox, y0 + ts * st.oy, 0);
+            ctx.fillStyle = st.col;
+            ctx.beginPath();
+            ctx.ellipse(pc.x, pc.y, st.rx * pc.scale, st.ry * pc.scale, 0, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        } else if (t === 2) {
+          // Baldosas de piedra en la plaza
+          ctx.strokeStyle = 'rgba(201, 130, 107, 0.22)';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        } else if (t === 0 && (x * 7 + y * 13) % 5 === 0) {
+          // Briznas sutiles de pasto natural
+          const pg = proj(x0 + ts * 0.45, y0 + ts * 0.55, 0);
+          ctx.strokeStyle = 'rgba(88, 94, 62, 0.35)';
+          ctx.lineWidth = 1.2 * pg.scale;
+          ctx.beginPath();
+          ctx.moveTo(pg.x, pg.y);
+          ctx.lineTo(pg.x - 2 * pg.scale, pg.y - 5 * pg.scale);
+          ctx.moveTo(pg.x + 2 * pg.scale, pg.y);
+          ctx.lineTo(pg.x + 4 * pg.scale, pg.y - 4 * pg.scale);
+          ctx.stroke();
+        }
+      }
+    }
+  }
+
+  drawBox3D(ctx, proj, wx, wy, w, d, h, colFront, colTop, colSide) {
+    const fbl = proj(wx, wy + d, 0);
+    const fbr = proj(wx + w, wy + d, 0);
+    const ftl = proj(wx, wy + d, h);
+    const ftr = proj(wx + w, wy + d, h);
+    const btl = proj(wx, wy, h);
+    const btr = proj(wx + w, wy, h);
+    const bbr = proj(wx + w, wy, 0);
+
+    // Techo / cara superior
+    ctx.fillStyle = colTop;
+    ctx.beginPath();
+    ctx.moveTo(btl.x, btl.y);
+    ctx.lineTo(btr.x, btr.y);
+    ctx.lineTo(ftr.x, ftr.y);
+    ctx.lineTo(ftl.x, ftl.y);
+    ctx.closePath();
+    ctx.fill();
+
+    // Pared lateral derecha
+    ctx.fillStyle = colSide;
+    ctx.beginPath();
+    ctx.moveTo(ftr.x, ftr.y);
+    ctx.lineTo(btr.x, btr.y);
+    ctx.lineTo(bbr.x, bbr.y);
+    ctx.lineTo(fbr.x, fbr.y);
+    ctx.closePath();
+    ctx.fill();
+
+    // Pared frontal
+    ctx.fillStyle = colFront;
+    ctx.beginPath();
+    ctx.moveTo(ftl.x, ftl.y);
+    ctx.lineTo(ftr.x, ftr.y);
+    ctx.lineTo(fbr.x, fbr.y);
+    ctx.lineTo(fbl.x, fbl.y);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  collectObjects3D(ctx, proj, timeSec, renderQueue) {
+    const ts = this.tileSize;
+    const flicker = 0.92 + Math.sin(timeSec * 3.5) * 0.08;
+
+    for (let y = 0; y < this.rows; y++) {
+      for (let x = 0; x < this.cols; x++) {
+        const t = this.grid[y][x];
+        const wx = x * ts;
+        const wy = y * ts;
+
+        if (t === 3) {
+          // Casa sabanera realista con zócalo de piedra, puerta de madera y tejas
+          renderQueue.push({
+            sortY: wy + ts,
+            draw: () => {
+              const roofCol = (x + y) % 2 === 0 ? PALETA.terracotaSuave : PALETA.salmonSuave;
+              // Sombra en el suelo
+              const ps = proj(wx + ts * 0.5, wy + ts + 2, 0);
+              ctx.fillStyle = 'rgba(74, 69, 66, 0.18)';
+              ctx.beginPath();
+              ctx.ellipse(ps.x, ps.y, 24 * ps.scale, 8 * ps.scale, 0, 0, Math.PI * 2);
+              ctx.fill();
+
+              this.drawBox3D(ctx, proj, wx + 4, wy + 6, ts - 8, ts - 10, 28, PALETA.crema, roofCol, '#e7dccb');
+              // Zócalo inferior de piedra/terracota
+              this.drawBox3D(ctx, proj, wx + 4, wy + ts - 4.5, ts - 8, 1, 6, PALETA.terracotaSuave, PALETA.terracotaSuave, PALETA.terracotaSuave);
+
+              // Techo de tejas de barro con alero
+              const l0 = proj(wx + 1, wy + ts - 1, 28);
+              const r0 = proj(wx + ts - 1, wy + ts - 1, 28);
+              const l1 = proj(wx + 1, wy + 3, 28);
+              const r1 = proj(wx + ts - 1, wy + 3, 28);
+              const peakL = proj(wx + 4, wy + ts * 0.5, 45);
+              const peakR = proj(wx + ts - 4, wy + ts * 0.5, 45);
+
+              ctx.fillStyle = roofCol;
+              ctx.beginPath();
+              ctx.moveTo(l0.x, l0.y);
+              ctx.lineTo(r0.x, r0.y);
+              ctx.lineTo(peakR.x, peakR.y);
+              ctx.lineTo(peakL.x, peakL.y);
+              ctx.closePath();
+              ctx.fill();
+
+              // Líneas de teja
+              ctx.strokeStyle = 'rgba(74, 69, 66, 0.16)';
+              ctx.lineWidth = 1;
+              for (let k = 1; k <= 3; k++) {
+                const frac = k / 4;
+                ctx.beginPath();
+                ctx.moveTo(l0.x + (peakL.x - l0.x) * frac, l0.y + (peakL.y - l0.y) * frac);
+                ctx.lineTo(r0.x + (peakR.x - r0.x) * frac, r0.y + (peakR.y - r0.y) * frac);
+                ctx.stroke();
+              }
+
+              ctx.fillStyle = PALETA.terracota;
+              ctx.beginPath();
+              ctx.moveTo(l1.x, l1.y);
+              ctx.lineTo(r1.x, r1.y);
+              ctx.lineTo(peakR.x, peakR.y);
+              ctx.lineTo(peakL.x, peakL.y);
+              ctx.closePath();
+              ctx.fill();
+
+              // Puerta de madera y ventana con marco
+              const d0 = proj(wx + 10, wy + ts - 4, 15);
+              const d1 = proj(wx + 19, wy + ts - 4, 15);
+              const d2 = proj(wx + 19, wy + ts - 4, 0);
+              const d3 = proj(wx + 10, wy + ts - 4, 0);
+              ctx.fillStyle = '#6f5547';
+              ctx.beginPath();
+              ctx.moveTo(d0.x, d0.y);
+              ctx.lineTo(d1.x, d1.y);
+              ctx.lineTo(d2.x, d2.y);
+              ctx.lineTo(d3.x, d3.y);
+              ctx.closePath();
+              ctx.fill();
+
+              const w0 = proj(wx + 24, wy + ts - 4, 19);
+              const w1 = proj(wx + 36, wy + ts - 4, 19);
+              const w2 = proj(wx + 36, wy + ts - 4, 9);
+              const w3 = proj(wx + 24, wy + ts - 4, 9);
+              ctx.fillStyle = PALETA.doradoCalido;
+              ctx.strokeStyle = PALETA.verdeOliva;
+              ctx.lineWidth = 1.2;
+              ctx.beginPath();
+              ctx.moveTo(w0.x, w0.y);
+              ctx.lineTo(w1.x, w1.y);
+              ctx.lineTo(w2.x, w2.y);
+              ctx.lineTo(w3.x, w3.y);
+              ctx.closePath();
+              ctx.fill();
+              ctx.stroke();
+            }
+          });
+        } else if (t === 6) {
+          // Árbol / jardinera frondosa realista
+          renderQueue.push({
+            sortY: wy + ts,
+            draw: () => {
+              this.drawBox3D(ctx, proj, wx + 8, wy + 12, ts - 16, ts - 20, 10, PALETA.terracotaSuave, '#6e5244', '#b4715b');
+              const trunkB = proj(wx + ts * 0.5, wy + ts * 0.5, 10);
+              const trunkT = proj(wx + ts * 0.5, wy + ts * 0.5, 26);
+              const s = trunkT.scale;
+              ctx.strokeStyle = '#6e5244';
+              ctx.lineWidth = 5 * s;
+              ctx.beginPath();
+              ctx.moveTo(trunkB.x, trunkB.y);
+              ctx.lineTo(trunkT.x, trunkT.y);
+              ctx.stroke();
+
+              // Copa frondosa en capas
               ctx.fillStyle = PALETA.verdeOliva;
               ctx.beginPath();
-              ctx.moveTo(px, py + ts);
-              ctx.lineTo(px + ts * 0.5, py + 10);
-              ctx.lineTo(px + ts, py + ts);
+              ctx.arc(trunkT.x - 5 * s, trunkT.y - 3 * s, 11 * s, 0, Math.PI * 2);
+              ctx.arc(trunkT.x + 6 * s, trunkT.y - 2 * s, 10 * s, 0, Math.PI * 2);
+              ctx.arc(trunkT.x, trunkT.y - 10 * s, 11 * s, 0, Math.PI * 2);
+              ctx.fill();
+
+              ctx.fillStyle = PALETA.verdeSalvia;
+              ctx.beginPath();
+              ctx.arc(trunkT.x - 2 * s, trunkT.y - 11 * s, 7 * s, 0, Math.PI * 2);
+              ctx.fill();
+
+              ctx.fillStyle = PALETA.rosadoEmpolvado;
+              ctx.beginPath();
+              ctx.arc(trunkT.x - 6 * s, trunkT.y - 6 * s, 2.3 * s, 0, Math.PI * 2);
+              ctx.arc(trunkT.x + 5 * s, trunkT.y - 8 * s, 2.3 * s, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          });
+        } else if (t === 7) {
+          // Farola colonial realista con foco cálido y reflejo en el suelo
+          renderQueue.push({
+            sortY: wy + ts * 0.7,
+            draw: () => {
+              const base = proj(wx + ts * 0.5, wy + ts * 0.5, 0);
+              const top = proj(wx + ts * 0.5, wy + ts * 0.5, 44);
+              const s = top.scale;
+
+              // Reflejo cálido en el adoquín
+              const floorGlow = ctx.createRadialGradient(base.x, base.y, 2 * s, base.x, base.y, 34 * flicker * s);
+              floorGlow.addColorStop(0, 'rgba(217, 178, 111, 0.24)');
+              floorGlow.addColorStop(1, 'rgba(217, 178, 111, 0)');
+              ctx.fillStyle = floorGlow;
+              ctx.beginPath();
+              ctx.ellipse(base.x, base.y, 34 * flicker * s, 20 * flicker * s, 0, 0, Math.PI * 2);
+              ctx.fill();
+
+              ctx.strokeStyle = PALETA.grisCalido;
+              ctx.lineWidth = 4 * s;
+              ctx.lineCap = 'round';
+              ctx.beginPath();
+              ctx.moveTo(base.x, base.y);
+              ctx.lineTo(top.x, top.y);
+              ctx.stroke();
+
+              // Base de hierro forjado
+              ctx.fillStyle = PALETA.grisCalido;
+              ctx.beginPath();
+              ctx.ellipse(base.x, base.y, 6 * s, 3 * s, 0, 0, Math.PI * 2);
+              ctx.fill();
+
+              const glow = ctx.createRadialGradient(top.x, top.y, 3 * s, top.x, top.y, 70 * flicker * s);
+              glow.addColorStop(0, 'rgba(217, 178, 111, 0.42)');
+              glow.addColorStop(1, 'rgba(217, 178, 111, 0)');
+              ctx.fillStyle = glow;
+              ctx.beginPath();
+              ctx.arc(top.x, top.y, 70 * flicker * s, 0, Math.PI * 2);
+              ctx.fill();
+
+              // Farol hexagonal de vidrio y sombrerete
+              ctx.fillStyle = PALETA.doradoCalido;
+              ctx.beginPath();
+              ctx.roundRect(top.x - 5.5 * s, top.y - 5 * s, 11 * s, 11 * s, 3 * s);
+              ctx.fill();
+              ctx.fillStyle = PALETA.crema;
+              ctx.beginPath();
+              ctx.arc(top.x, top.y, 3.5 * s, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.fillStyle = PALETA.grisCalido;
+              ctx.beginPath();
+              ctx.moveTo(top.x - 7 * s, top.y - 5 * s);
+              ctx.lineTo(top.x, top.y - 10 * s);
+              ctx.lineTo(top.x + 7 * s, top.y - 5 * s);
               ctx.closePath();
               ctx.fill();
             }
-          } else {
-            ctx.fillStyle = PALETA.verdeOliva;
-            ctx.fillRect(px, py, ts, ts);
-          }
-        } else if (t === 6) {
-          // Jardinera con flores
-          ctx.fillStyle = PALETA.terracotaSuave;
-          ctx.beginPath();
-          ctx.roundRect(px + 6, py + 16, ts - 12, ts - 20, 8);
-          ctx.fill();
-          ctx.fillStyle = PALETA.verdeOliva;
-          ctx.beginPath();
-          ctx.arc(px + 18, py + 20, 10, 0, Math.PI * 2);
-          ctx.arc(px + 30, py + 20, 9, 0, Math.PI * 2);
-          ctx.fill();
-          // Florecitas
-          ctx.fillStyle = PALETA.crema;
-          ctx.beginPath();
-          ctx.arc(px + 16, py + 18, 3, 0, Math.PI * 2);
-          ctx.arc(px + 28, py + 16, 3, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = PALETA.rosadoEmpolvado;
-          ctx.beginPath();
-          ctx.arc(px + 24, py + 23, 3.2, 0, Math.PI * 2);
-          ctx.fill();
-        } else if (t === 3) {
-          // Casita minimalista sabanera
-          ctx.fillStyle = PALETA.crema;
-          ctx.beginPath();
-          ctx.roundRect(px + 4, py + 16, ts - 8, ts - 18, 6);
-          ctx.fill();
-          ctx.fillStyle = (x + y) % 2 === 0 ? PALETA.terracotaSuave : PALETA.salmonSuave;
-          ctx.beginPath();
-          ctx.roundRect(px + 2, py + 4, ts - 4, 18, 6);
-          ctx.fill();
-          ctx.fillStyle = PALETA.doradoCalido;
-          ctx.fillRect(px + 16, py + 26, 16, 12);
-        } else if (t === 7) {
-          // Farola de luz cálida
-          ctx.fillStyle = PALETA.verdeOliva;
-          ctx.fillRect(px + 21, py + 16, 6, 26);
-          ctx.fillStyle = PALETA.doradoCalido;
-          ctx.beginPath();
-          ctx.arc(px + 24, py + 14, 8, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = PALETA.crema;
-          ctx.beginPath();
-          ctx.arc(px + 24, py + 14, 4, 0, Math.PI * 2);
-          ctx.fill();
+          });
         }
       }
     }
 
-    // Tienda Amarumi (edificio especial 3 baldosas en x=12..14, y=3)
-    const tx = 12 * ts;
-    const ty = 3 * ts;
-    ctx.fillStyle = PALETA.crema;
-    ctx.beginPath();
-    ctx.roundRect(tx + 4, ty + 8, ts * 3 - 8, ts - 10, 10);
-    ctx.fill();
-    ctx.strokeStyle = PALETA.doradoCalido;
-    ctx.lineWidth = 2;
-    ctx.stroke();
+    // Tienda Amarumi 3D realista (vitrina, puerta de madera y toldo artesanal)
+    renderQueue.push({
+      sortY: 4 * ts,
+      draw: () => {
+        const tx = 12 * ts;
+        const ty = 3 * ts;
+        this.drawBox3D(ctx, proj, tx + 4, ty + 4, ts * 3 - 8, ts - 6, 38, PALETA.crema, PALETA.terracotaSuave, '#e7dccb');
+        // Vitrina iluminada y puerta
+        const v0 = proj(tx + 12, ty + ts - 2, 18);
+        const v1 = proj(tx + ts * 1.6, ty + ts - 2, 18);
+        const v2 = proj(tx + ts * 1.6, ty + ts - 2, 5);
+        const v3 = proj(tx + 12, ty + ts - 2, 5);
+        ctx.fillStyle = 'rgba(217, 178, 111, 0.55)';
+        ctx.strokeStyle = '#6f5547';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(v0.x, v0.y);
+        ctx.lineTo(v1.x, v1.y);
+        ctx.lineTo(v2.x, v2.y);
+        ctx.lineTo(v3.x, v3.y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
 
-    // Toldo artesanal
-    ctx.fillStyle = PALETA.terracota;
-    ctx.beginPath();
-    ctx.roundRect(tx, ty - 2, ts * 3, 20, 8);
-    ctx.fill();
+        const p0 = proj(tx + ts * 1.85, ty + ts - 2, 20);
+        const p1 = proj(tx + ts * 2.45, ty + ts - 2, 20);
+        const p2 = proj(tx + ts * 2.45, ty + ts - 2, 0);
+        const p3 = proj(tx + ts * 1.85, ty + ts - 2, 0);
+        ctx.fillStyle = '#6f5547';
+        ctx.beginPath();
+        ctx.moveTo(p0.x, p0.y);
+        ctx.lineTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.lineTo(p3.x, p3.y);
+        ctx.closePath();
+        ctx.fill();
 
-    // Letrero de Tienda Amarumi
-    ctx.fillStyle = PALETA.crema;
-    ctx.font = '700 11px Comfortaa, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('TIENDA AMARUMI', tx + ts * 1.5, ty + 12);
+        // Toldo 3D sobresaliente
+        this.drawBox3D(ctx, proj, tx, ty + ts - 12, ts * 3, 18, 29, PALETA.terracota, PALETA.salmonSuave, '#b15c43');
+        const pSign = proj(tx + ts * 1.5, ty + ts - 4, 22);
+        ctx.fillStyle = PALETA.crema;
+        ctx.font = `700 ${Math.max(9, Math.round(11 * pSign.scale))}px Comfortaa, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('TIENDA AMARUMI', pSign.x, pSign.y);
+      }
+    });
 
-    // Taller / Mesa de armado en la plaza (x=12..13, y=8)
-    const mx = 12 * ts;
-    const my = 8 * ts;
-    ctx.fillStyle = PALETA.terracotaSuave;
-    ctx.beginPath();
-    ctx.roundRect(mx + 6, my + 8, ts * 2 - 12, ts - 14, 10);
-    ctx.fill();
-    ctx.strokeStyle = PALETA.crema;
-    ctx.setLineDash([4, 3]);
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.setLineDash([]);
+    // Taller Amarumi 3D realista (mesa de madera con patas, vela y cesta)
+    renderQueue.push({
+      sortY: 9 * ts,
+      draw: () => {
+        const mx = 12 * ts;
+        const my = 8 * ts;
+        // Patas de madera
+        for (const lx of [mx + 10, mx + ts * 2 - 14]) {
+          const lb = proj(lx, my + ts - 6, 0);
+          const lt = proj(lx, my + ts - 6, 12);
+          ctx.strokeStyle = '#6f5547';
+          ctx.lineWidth = 4 * lt.scale;
+          ctx.beginPath();
+          ctx.moveTo(lb.x, lb.y);
+          ctx.lineTo(lt.x, lt.y);
+          ctx.stroke();
+        }
+        this.drawBox3D(ctx, proj, mx + 6, my + 8, ts * 2 - 12, ts - 12, 16, '#8c6954', PALETA.beigeClaro, '#6f5547');
+        const pCandle = proj(mx + 28, my + 24, 22);
+        const pYarn = proj(mx + 62, my + 24, 20);
+        const pLbl = proj(mx + ts, my + ts + 6, 6);
+        const s = pCandle.scale;
 
-    // Vela y ovillo sobre la mesa del taller
-    ctx.fillStyle = PALETA.crema;
-    ctx.fillRect(mx + 22, my + 18, 12, 14);
-    ctx.fillStyle = PALETA.doradoCalido;
-    ctx.beginPath();
-    ctx.arc(mx + 28, my + 14, 4, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = PALETA.rosadoEmpolvado;
-    ctx.beginPath();
-    ctx.arc(mx + 62, my + 24, 9, 0, Math.PI * 2);
-    ctx.fill();
+        ctx.fillStyle = PALETA.crema;
+        ctx.fillRect(pCandle.x - 5 * s, pCandle.y - 6 * s, 10 * s, 12 * s);
+        ctx.fillStyle = PALETA.doradoCalido;
+        ctx.beginPath();
+        ctx.arc(pCandle.x, pCandle.y - 9 * s, 3.8 * s, 0, Math.PI * 2);
+        ctx.fill();
 
-    // Etiqueta del taller
-    ctx.fillStyle = PALETA.verdeOliva;
-    ctx.font = '700 11px Nunito, sans-serif';
-    ctx.fillText('Taller Amarumi', mx + ts, my + ts + 12);
+        ctx.fillStyle = PALETA.rosadoEmpolvado;
+        ctx.beginPath();
+        ctx.arc(pYarn.x, pYarn.y, 7.5 * s, 0, Math.PI * 2);
+        ctx.fill();
 
-    // Brillo cálido tipo luz de vela en farolas
-    const flicker = 0.92 + Math.sin(timeSec * 3.5) * 0.08;
-    for (const f of this.farolas) {
-      const grad = ctx.createRadialGradient(f.x, f.y - 8, 4, f.x, f.y - 8, 72 * flicker);
-      grad.addColorStop(0, 'rgba(217, 178, 111, 0.32)');
-      grad.addColorStop(1, 'rgba(217, 178, 111, 0)');
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(f.x, f.y - 8, 72 * flicker, 0, Math.PI * 2);
-      ctx.fill();
-    }
+        ctx.fillStyle = PALETA.verdeOliva;
+        ctx.font = `700 ${Math.max(9, Math.round(11 * pLbl.scale))}px Nunito, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.fillText('Taller Amarumi', pLbl.x, pLbl.y);
+      }
+    });
   }
 }
 
 /* ==========================================================================
    Entidades del mundo
    ========================================================================== */
+/**
+ * Dibuja una persona con proporciones naturales y detalles realistas en perspectiva 3D
+ */
+function drawRealisticPerson(ctx, sx, sy, s, opts) {
+  const {
+    ropa = PALETA.terracotaSuave,
+    bufanda = PALETA.doradoCalido,
+    pelo = PALETA.grisCalido,
+    pantalon = '#4f4a46',
+    walkPhase = 0,
+    esCabelloLargo = false,
+    llevaDetalle = false
+  } = opts;
+
+  const stride = Math.sin(walkPhase) * 4.5 * s;
+  const bob = Math.abs(Math.sin(walkPhase)) * 1.8 * s;
+  const armSwing = Math.sin(walkPhase) * 3.5 * s;
+
+  // Sombra de contacto realista
+  ctx.fillStyle = 'rgba(74, 69, 66, 0.28)';
+  ctx.beginPath();
+  ctx.ellipse(sx, sy + 2 * s, 13 * s, 5.5 * s, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Piernas y zapatos con paso alternado
+  ctx.lineCap = 'round';
+  // Pierna izquierda
+  ctx.strokeStyle = pantalon;
+  ctx.lineWidth = 5 * s;
+  ctx.beginPath();
+  ctx.moveTo(sx - 4 * s, sy - 14 * s - bob);
+  ctx.lineTo(sx - 4.5 * s, sy - 2 * s + stride * 0.45);
+  ctx.stroke();
+  ctx.fillStyle = PALETA.grisCalido;
+  ctx.beginPath();
+  ctx.ellipse(sx - 4.5 * s, sy - 0.5 * s + stride * 0.45, 3.6 * s, 2.1 * s, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Pierna derecha
+  ctx.strokeStyle = pantalon;
+  ctx.beginPath();
+  ctx.moveTo(sx + 4 * s, sy - 14 * s - bob);
+  ctx.lineTo(sx + 4.5 * s, sy - 2 * s - stride * 0.45);
+  ctx.stroke();
+  ctx.fillStyle = PALETA.grisCalido;
+  ctx.beginPath();
+  ctx.ellipse(sx + 4.5 * s, sy - 0.5 * s - stride * 0.45, 3.6 * s, 2.1 * s, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Brazo izquierdo
+  ctx.strokeStyle = ropa;
+  ctx.lineWidth = 4.2 * s;
+  ctx.beginPath();
+  ctx.moveTo(sx - 9.5 * s, sy - 27 * s - bob);
+  ctx.lineTo(sx - 12 * s, sy - 16 * s - bob - armSwing);
+  ctx.stroke();
+  ctx.fillStyle = '#F0D0BD';
+  ctx.beginPath();
+  ctx.arc(sx - 12 * s, sy - 15 * s - bob - armSwing, 2.2 * s, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Torso proporcionado (hombros + cintura)
+  ctx.fillStyle = ropa;
+  ctx.beginPath();
+  ctx.moveTo(sx - 10 * s, sy - 29 * s - bob);
+  ctx.quadraticCurveTo(sx, sy - 31 * s - bob, sx + 10 * s, sy - 29 * s - bob);
+  ctx.lineTo(sx + 8.5 * s, sy - 13 * s - bob);
+  ctx.quadraticCurveTo(sx, sy - 11.5 * s - bob, sx - 8.5 * s, sy - 13 * s - bob);
+  ctx.closePath();
+  ctx.fill();
+
+  // Sombra lateral para volumen 3D
+  ctx.fillStyle = 'rgba(74, 69, 66, 0.14)';
+  ctx.beginPath();
+  ctx.moveTo(sx + 2 * s, sy - 29.5 * s - bob);
+  ctx.lineTo(sx + 10 * s, sy - 29 * s - bob);
+  ctx.lineTo(sx + 8.5 * s, sy - 13 * s - bob);
+  ctx.lineTo(sx + 1.5 * s, sy - 12 * s - bob);
+  ctx.closePath();
+  ctx.fill();
+
+  // Delantal / pañoleta artesanal
+  ctx.fillStyle = bufanda;
+  ctx.beginPath();
+  ctx.roundRect(sx - 6 * s, sy - 27 * s - bob, 12 * s, 11 * s, 3 * s);
+  ctx.fill();
+  ctx.fillStyle = PALETA.crema;
+  ctx.fillRect(sx - 3 * s, sy - 29 * s - bob, 6 * s, 2.2 * s);
+
+  // Brazo derecho
+  ctx.strokeStyle = ropa;
+  ctx.lineWidth = 4.2 * s;
+  ctx.beginPath();
+  ctx.moveTo(sx + 9.5 * s, sy - 27 * s - bob);
+  ctx.lineTo(sx + 12 * s, sy - 16 * s - bob + armSwing);
+  ctx.stroke();
+  ctx.fillStyle = '#F0D0BD';
+  ctx.beginPath();
+  ctx.arc(sx + 12 * s, sy - 15 * s - bob + armSwing, 2.2 * s, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Cuello
+  ctx.fillStyle = '#E5C0AA';
+  ctx.fillRect(sx - 2.6 * s, sy - 33 * s - bob, 5.2 * s, 4 * s);
+
+  // Cabello trasero (si es largo)
+  if (esCabelloLargo) {
+    ctx.fillStyle = pelo;
+    ctx.beginPath();
+    ctx.ellipse(sx, sy - 36 * s - bob, 9.5 * s, 10.5 * s, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Cabeza ovalada realista
+  ctx.fillStyle = '#F3D8C7';
+  ctx.beginPath();
+  ctx.ellipse(sx, sy - 39 * s - bob, 8.2 * s, 9.4 * s, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Cabello frontal con volumen natural
+  ctx.fillStyle = pelo;
+  ctx.beginPath();
+  ctx.arc(sx, sy - 41.5 * s - bob, 8.5 * s, Math.PI * 0.95, Math.PI * 2.05);
+  ctx.quadraticCurveTo(sx + 4 * s, sy - 45 * s - bob, sx - 2 * s, sy - 43.5 * s - bob);
+  ctx.closePath();
+  ctx.fill();
+
+  // Cejas
+  ctx.strokeStyle = pelo;
+  ctx.lineWidth = 1.1 * s;
+  ctx.beginPath();
+  ctx.moveTo(sx - 4.5 * s, sy - 41 * s - bob);
+  ctx.lineTo(sx - 1.8 * s, sy - 41.3 * s - bob);
+  ctx.moveTo(sx + 1.8 * s, sy - 41.3 * s - bob);
+  ctx.lineTo(sx + 4.5 * s, sy - 41 * s - bob);
+  ctx.stroke();
+
+  // Ojos detallados (esclerótica + iris + brillo)
+  for (const ex of [-3 * s, 3 * s]) {
+    ctx.fillStyle = PALETA.crema;
+    ctx.beginPath();
+    ctx.ellipse(sx + ex, sy - 38.8 * s - bob, 1.8 * s, 1.3 * s, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = PALETA.grisCalido;
+    ctx.beginPath();
+    ctx.arc(sx + ex, sy - 38.8 * s - bob, 1.1 * s, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.arc(sx + ex - 0.4 * s, sy - 39.2 * s - bob, 0.4 * s, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Sombra sutil de nariz y sonrisa cálida
+  ctx.strokeStyle = '#C9826B';
+  ctx.lineWidth = 1 * s;
+  ctx.beginPath();
+  ctx.moveTo(sx, sy - 38 * s - bob);
+  ctx.lineTo(sx + 0.5 * s, sy - 36.2 * s - bob);
+  ctx.stroke();
+
+  ctx.strokeStyle = PALETA.grisCalido;
+  ctx.lineWidth = 1.1 * s;
+  ctx.beginPath();
+  ctx.arc(sx, sy - 34.8 * s - bob, 2.4 * s, 0.15 * Math.PI, 0.85 * Math.PI);
+  ctx.stroke();
+
+  // Bolsa/caja artesanal en la mano derecha cuando lleva el detalle
+  if (llevaDetalle) {
+    const bx = sx + 12.5 * s;
+    const by = sy - 14 * s - bob + armSwing;
+    ctx.fillStyle = PALETA.crema;
+    ctx.strokeStyle = PALETA.doradoCalido;
+    ctx.lineWidth = 1.6 * s;
+    ctx.beginPath();
+    ctx.roundRect(bx - 5.5 * s, by, 11 * s, 12 * s, 2.5 * s);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = PALETA.terracota;
+    ctx.fillRect(bx - 1 * s, by, 2 * s, 12 * s);
+  }
+}
+
 class Player {
   constructor(x, y, tipoChar = 'camila') {
     this.x = x;
@@ -901,64 +1433,24 @@ class Player {
     return false;
   }
 
-  draw(ctx, llevaDetalle) {
-    const bob = Math.sin(this.walkPhase) * 2.5;
+  draw(ctx, llevaDetalle, proj = null) {
     const esCamila = this.tipoChar === 'camila';
-    const ropa = esCamila ? PALETA.terracotaSuave : PALETA.verdeOliva;
-    const bufanda = esCamila ? PALETA.doradoCalido : PALETA.salmonSuave;
+    const pBase = proj ? proj(this.x, this.y, 0) : { x: this.x, y: this.y, scale: 1 };
 
     ctx.save();
     if (this.invulnTimer > 0 && Math.floor(this.invulnTimer * 12) % 2 === 0) {
       ctx.globalAlpha = 0.55;
     }
 
-    // Sombra suave
-    ctx.fillStyle = 'rgba(74, 69, 66, 0.2)';
-    ctx.beginPath();
-    ctx.ellipse(this.x, this.y + 14, 13, 6, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Cuerpo
-    ctx.fillStyle = ropa;
-    ctx.beginPath();
-    ctx.roundRect(this.x - 11, this.y - 2 + bob, 22, 17, 8);
-    ctx.fill();
-
-    // Bufanda artesanal
-    ctx.fillStyle = bufanda;
-    ctx.beginPath();
-    ctx.roundRect(this.x - 9, this.y - 3 + bob, 18, 6, 3);
-    ctx.fill();
-
-    // Cabeza
-    ctx.fillStyle = '#F3D8C7';
-    ctx.beginPath();
-    ctx.arc(this.x, this.y - 11 + bob, 11, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Cabello
-    ctx.fillStyle = esCamila ? PALETA.grisCalido : '#5e4b41';
-    ctx.beginPath();
-    ctx.arc(this.x, this.y - 14 + bob, 11, Math.PI, 0);
-    ctx.fill();
-
-    // Ojitos
-    ctx.fillStyle = PALETA.grisCalido;
-    ctx.beginPath();
-    ctx.arc(this.x - 3.5, this.y - 10 + bob, 1.5, 0, Math.PI * 2);
-    ctx.arc(this.x + 3.5, this.y - 10 + bob, 1.5, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Si lleva el detalle armado, dibujamos una cajita con lazo dorado
-    if (llevaDetalle) {
-      ctx.fillStyle = PALETA.crema;
-      ctx.strokeStyle = PALETA.doradoCalido;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.roundRect(this.x + 8, this.y - 4 + bob, 12, 12, 3);
-      ctx.fill();
-      ctx.stroke();
-    }
+    drawRealisticPerson(ctx, pBase.x, pBase.y, pBase.scale, {
+      ropa: esCamila ? PALETA.terracotaSuave : PALETA.verdeOliva,
+      bufanda: esCamila ? PALETA.doradoCalido : PALETA.salmonSuave,
+      pelo: esCamila ? PALETA.grisCalido : '#5e4b41',
+      pantalon: '#4f4a46',
+      walkPhase: this.walkPhase,
+      esCabelloLargo: esCamila,
+      llevaDetalle
+    });
 
     ctx.restore();
   }
@@ -997,24 +1489,58 @@ class GenericGiftObstacle {
     }
   }
 
-  draw(ctx) {
-    ctx.save();
-    ctx.translate(this.x, this.y);
-    ctx.rotate(this.angle);
+  draw(ctx, proj = null) {
+    const p = proj ? proj(this.x, this.y, 4 + Math.abs(Math.sin(this.angle)) * 4) : { x: this.x, y: this.y, scale: 1 };
+    const pGround = proj ? proj(this.x, this.y, 0) : { x: this.x, y: this.y, scale: 1 };
+    const s = p.scale;
 
-    // Caja de "regalo genérico" en tonos apagados
+    ctx.save();
+    // Sombra en el suelo
+    ctx.fillStyle = 'rgba(74, 69, 66, 0.22)';
+    ctx.beginPath();
+    ctx.ellipse(pGround.x, pGround.y + 2 * s, 15 * s, 7 * s, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Cubo 3D de regalo genérico rodando
+    ctx.translate(p.x, p.y - 12 * s);
+    ctx.rotate(Math.sin(this.angle) * 0.22);
+
+    const w = 24 * s;
+    const h = 20 * s;
+    const d = 9 * s;
+
+    // Cara frontal
     ctx.fillStyle = '#c8c1b8';
     ctx.strokeStyle = PALETA.grisCalido;
-    ctx.lineWidth = 1.6;
+    ctx.lineWidth = 1.4 * s;
+    ctx.fillRect(-w / 2, -h / 2, w, h);
+    ctx.strokeRect(-w / 2, -h / 2, w, h);
+
+    // Cara superior 3D
+    ctx.fillStyle = '#ded8cf';
     ctx.beginPath();
-    ctx.roundRect(-13, -13, 26, 26, 4);
+    ctx.moveTo(-w / 2, -h / 2);
+    ctx.lineTo(-w / 2 + d * 0.6, -h / 2 - d);
+    ctx.lineTo(w / 2 + d * 0.6, -h / 2 - d);
+    ctx.lineTo(w / 2, -h / 2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Cara lateral derecha 3D
+    ctx.fillStyle = '#b4aca2';
+    ctx.beginPath();
+    ctx.moveTo(w / 2, -h / 2);
+    ctx.lineTo(w / 2 + d * 0.6, -h / 2 - d);
+    ctx.lineTo(w / 2 + d * 0.6, h / 2 - d);
+    ctx.lineTo(w / 2, h / 2);
+    ctx.closePath();
     ctx.fill();
     ctx.stroke();
 
     // Cinta cruzada simple
     ctx.fillStyle = PALETA.verdeSalvia;
-    ctx.fillRect(-3, -13, 6, 26);
-    ctx.fillRect(-13, -3, 26, 6);
+    ctx.fillRect(-3 * s, -h / 2, 6 * s, h);
     ctx.restore();
   }
 }
@@ -1042,6 +1568,9 @@ class AmarumiGame {
     this.missionPhase = 1; // 1: recolectar, 2: armar en taller, 3: entregar al NPC
     this.timer = NIVELES[0].tiempo;
     this.score = 0;
+    this.runId = null;
+    this.playerName = localStorage.getItem('amarumi_player_name') || '';
+    this.records = JSON.parse(localStorage.getItem('amarumi_records') || '[]');
     this.chispas = parseInt(localStorage.getItem('amarumi_chispas') || '0', 10);
     this.unlockedProducts = JSON.parse(localStorage.getItem('amarumi_unlocked') || '[]');
     this.savedUpgrades = JSON.parse(localStorage.getItem('amarumi_upgrades') || '{"velocidad":0,"mochila":0,"iman":0}');
@@ -1103,6 +1632,9 @@ class AmarumiGame {
   initUI() {
     const volSlider = document.getElementById('volume-slider');
     volSlider.value = Math.round(this.audio.volume * 100);
+    const nameInput = document.getElementById('player-name-input');
+    if (nameInput) nameInput.value = this.playerName;
+    this.renderTopRecordBanner();
     this.updateMuteIcons();
   }
 
@@ -1183,6 +1715,25 @@ class AmarumiGame {
       this.audio.playClick();
       this.showScreen('MENU');
     });
+
+    document.getElementById('btn-records').addEventListener('click', () => {
+      this.audio.playClick();
+      this.renderRecordsScreen();
+      this.showScreen('RECORDS');
+    });
+
+    document.getElementById('btn-records-close').addEventListener('click', () => {
+      this.audio.playClick();
+      this.showScreen('MENU');
+    });
+
+    const nameInput = document.getElementById('player-name-input');
+    if (nameInput) {
+      nameInput.addEventListener('input', (e) => {
+        this.playerName = e.target.value.slice(0, 18);
+        localStorage.setItem('amarumi_player_name', this.playerName);
+      });
+    }
 
     document.getElementById('btn-exit').addEventListener('click', () => this.exitGame());
     document.getElementById('btn-pause-exit').addEventListener('click', () => this.exitGame());
@@ -1316,6 +1867,15 @@ class AmarumiGame {
   }
 
   handleKeyDown(e) {
+    // Permitir escribir con normalidad en el campo de nombre sin activar atajos del juego
+    const active = document.activeElement;
+    if (active && active.tagName === 'INPUT' && active.type !== 'range') {
+      if (e.code === 'Escape' || e.code === 'Enter') {
+        active.blur();
+      }
+      return;
+    }
+
     this.keys[e.code] = true;
 
     if (e.code === 'KeyM') {
@@ -1396,6 +1956,7 @@ class AmarumiGame {
       PAUSED: 'screen-pause',
       LEVEL_END: 'screen-level-end',
       COLLECTION: 'screen-collection',
+      RECORDS: 'screen-records',
       GAME_END: 'screen-game-end',
       EXIT: 'screen-exit'
     };
@@ -1468,6 +2029,11 @@ class AmarumiGame {
      ------------------------------------------------------------------------ */
   startNewGame() {
     this.score = 0;
+    this.runId = Date.now();
+    const nameInput = document.getElementById('player-name-input');
+    const rawName = nameInput ? nameInput.value.trim() : this.playerName.trim();
+    this.playerName = rawName || 'Jugador/a';
+    localStorage.setItem('amarumi_player_name', rawName);
     this.currentLevelIdx = 0;
     const startPos = this.map.tileCenter(12, 10);
     this.player = new Player(startPos.x, startPos.y, this.selectedChar || 'camila');
@@ -1863,6 +2429,7 @@ class AmarumiGame {
 
     this.score += levelScore;
     this.addChispas(earnedChispas);
+    this.saveCurrentRecord(nivel.id);
 
     document.getElementById('level-end-occasion').textContent = `Ocasión: ${nivel.ocasion}`;
     document.getElementById('level-end-stars').textContent = '★'.repeat(stars) + '☆'.repeat(3 - stars);
@@ -1983,8 +2550,85 @@ class AmarumiGame {
     });
   }
 
+  saveCurrentRecord(levelNum = 6) {
+    if (!this.runId) this.runId = Date.now();
+    const nombre = (this.playerName || 'Jugador/a').trim() || 'Jugador/a';
+    const existingIdx = this.records.findIndex((r) => r.id === this.runId);
+    const entry = {
+      id: this.runId,
+      nombre,
+      puntaje: this.score,
+      nivel: levelNum
+    };
+    if (existingIdx >= 0) {
+      this.records[existingIdx] = entry;
+    } else {
+      this.records.push(entry);
+    }
+    this.records.sort((a, b) => b.puntaje - a.puntaje);
+    this.records = this.records.slice(0, 5);
+    localStorage.setItem('amarumi_records', JSON.stringify(this.records));
+    this.renderTopRecordBanner();
+  }
+
+  renderTopRecordBanner() {
+    const pill = document.getElementById('menu-top-record');
+    if (!pill) return;
+    if (Array.isArray(this.records) && this.records.length > 0) {
+      const top = this.records[0];
+      pill.textContent = `🏆 1.er lugar: ${top.nombre} — ${top.puntaje} pts`;
+      pill.classList.remove('hidden');
+    } else {
+      pill.classList.add('hidden');
+    }
+  }
+
+  renderRecordsScreen() {
+    const list = document.getElementById('records-list');
+    if (!list) return;
+    list.innerHTML = '';
+    if (!Array.isArray(this.records) || this.records.length === 0) {
+      const li = document.createElement('li');
+      li.className = 'record-item';
+      li.textContent = 'Aún no hay récords registrados. ¡Sé el primero en ocupar el 1.er lugar!';
+      list.appendChild(li);
+      return;
+    }
+    const medallas = ['🥇', '🥈', '🥉', '4.', '5.'];
+    this.records.forEach((r, idx) => {
+      const li = document.createElement('li');
+      li.className = `record-item ${idx === 0 ? 'first-place' : ''}`;
+      const rankSpan = document.createElement('span');
+      rankSpan.className = 'record-rank';
+      rankSpan.textContent = medallas[idx] || `${idx + 1}.`;
+
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'record-name';
+      nameSpan.textContent = `${r.nombre} (Nv.${r.nivel || 1}/6)`;
+
+      const scoreSpan = document.createElement('span');
+      scoreSpan.className = 'record-score';
+      scoreSpan.textContent = `${r.puntaje} pts`;
+
+      li.appendChild(rankSpan);
+      li.appendChild(nameSpan);
+      li.appendChild(scoreSpan);
+      list.appendChild(li);
+    });
+  }
+
   showGameEnd() {
     this.audio.playUnlock();
+    this.saveCurrentRecord(NIVELES.length);
+
+    const recordEl = document.getElementById('game-end-record');
+    if (recordEl) {
+      const top = this.records[0];
+      const esPrimero = top && top.id === this.runId;
+      recordEl.textContent = esPrimero
+        ? `🏆 ¡Nuevo récord! ${this.playerName}, ocupas el 1.er lugar con ${this.score} pts`
+        : `Puntaje final de ${this.playerName}: ${this.score} pts • 1.er lugar: ${top ? `${top.nombre} (${top.puntaje} pts)` : '-'}`;
+    }
 
     // Kit ideal del jugador
     const kit = this.idealKit || {
@@ -2250,103 +2894,168 @@ class AmarumiGame {
     }
   }
 
+  project3D(wx, wy, wz = 0, focusX = 0, focusY = 0) {
+    const dx = wx - focusX;
+    const dy = wy - focusY;
+    const denom = Math.max(0.55, 1 - dy * 0.00052);
+    const scale = Math.min(1.45, Math.max(0.62, 1 / denom));
+    return {
+      x: this.viewW * 0.5 + dx * scale,
+      y: this.viewH * 0.56 + dy * 0.76 * scale - wz * scale,
+      scale
+    };
+  }
+
   render() {
     if (!this.ctx || !this.map) return;
     const ctx = this.ctx;
     ctx.clearRect(0, 0, this.viewW, this.viewH);
 
-    // Cámara centrada en el jugador y limitada al mapa
-    const maxCamX = Math.max(0, this.map.width - this.viewW);
-    const maxCamY = Math.max(0, this.map.height - this.viewH);
+    // Foco de cámara 3D centrado suavemente en el jugador
     const focusX = this.player && typeof this.player.x === 'number' ? this.player.x : this.map.width / 2;
     const focusY = this.player && typeof this.player.y === 'number' ? this.player.y : this.map.height / 2;
-    this.camX = Math.max(0, Math.min(maxCamX, focusX - this.viewW / 2));
-    this.camY = Math.max(0, Math.min(maxCamY, focusY - this.viewH / 2));
+    this.camX = focusX - this.viewW / 2;
+    this.camY = focusY - this.viewH / 2;
 
-    ctx.save();
-    ctx.translate(-this.camX, -this.camY);
+    const proj = (wx, wy, wz = 0) => this.project3D(wx, wy, wz, focusX, focusY);
 
-    this.map.draw(ctx, this.camX, this.camY, this.viewW, this.viewH, this.elapsedSec);
+    // 1. Cielo de hora dorada y montañas lejanas en 3D
+    this.map.drawSkyAndMountains3D(ctx, this.viewW, this.viewH, focusX);
 
-    // Chispas doradas
+    // 2. Suelo del pueblo en perspectiva 3D
+    this.map.drawGround3D(ctx, proj);
+
+    // 3. Cola de renderizado 3D ordenada por profundidad (de atrás hacia adelante)
+    const renderQueue = [];
+    this.map.collectObjects3D(ctx, proj, this.elapsedSec, renderQueue);
+
+    // Chispas doradas 3D
     if (Array.isArray(this.sparkles)) {
       for (const sp of this.sparkles) {
         if (!sp || sp.collected) continue;
-        const bob = Math.sin(this.elapsedSec * 4 + sp.x) * 3;
-        ctx.fillStyle = PALETA.doradoCalido;
-        ctx.beginPath();
-        ctx.moveTo(sp.x, sp.y - 10 + bob);
-        ctx.quadraticCurveTo(sp.x + 8, sp.y + bob, sp.x, sp.y + 8 + bob);
-        ctx.quadraticCurveTo(sp.x - 8, sp.y + bob, sp.x, sp.y - 10 + bob);
-        ctx.fill();
-        ctx.fillStyle = PALETA.crema;
-        ctx.beginPath();
-        ctx.arc(sp.x, sp.y + 2 + bob, 2.5, 0, Math.PI * 2);
-        ctx.fill();
+        renderQueue.push({
+          sortY: sp.y,
+          draw: () => {
+            const bob = Math.sin(this.elapsedSec * 4 + sp.x) * 4;
+            const pg = proj(sp.x, sp.y, 0);
+            const p = proj(sp.x, sp.y, 12 + bob);
+            const s = p.scale;
+
+            ctx.fillStyle = 'rgba(217, 178, 111, 0.28)';
+            ctx.beginPath();
+            ctx.ellipse(pg.x, pg.y, 8 * s, 4 * s, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = PALETA.doradoCalido;
+            ctx.beginPath();
+            ctx.moveTo(p.x, p.y - 11 * s);
+            ctx.quadraticCurveTo(p.x + 8 * s, p.y, p.x, p.y + 8 * s);
+            ctx.quadraticCurveTo(p.x - 8 * s, p.y, p.x, p.y - 11 * s);
+            ctx.fill();
+            ctx.fillStyle = PALETA.crema;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y + 2 * s, 2.5 * s, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        });
       }
     }
 
-    // Materiales (Misión 1)
+    // Materiales 3D (Misión 1)
     if (Array.isArray(this.materials)) {
       for (const m of this.materials) {
         if (!m || m.collected) continue;
-        const bob = Math.sin(this.elapsedSec * 3 + m.x) * 3;
-        ctx.fillStyle = PALETA.crema;
-        ctx.strokeStyle = PALETA.terracota;
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.arc(m.x, m.y + bob, 14, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
+        renderQueue.push({
+          sortY: m.y,
+          draw: () => {
+            const bob = Math.sin(this.elapsedSec * 3 + m.x) * 4;
+            const pg = proj(m.x, m.y, 0);
+            const p = proj(m.x, m.y, 16 + bob);
+            const s = p.scale;
 
-        const iconos = { cera: '🕯️', mecha: '🧵', aroma: '🌿', lana: '🧶' };
-        ctx.font = '16px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(iconos[m.tipo] || '✨', m.x, m.y + bob + 1);
+            ctx.fillStyle = 'rgba(74, 69, 66, 0.2)';
+            ctx.beginPath();
+            ctx.ellipse(pg.x, pg.y, 12 * s, 5 * s, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = PALETA.crema;
+            ctx.strokeStyle = PALETA.terracota;
+            ctx.lineWidth = 2 * s;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, 14 * s, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+
+            const iconos = { cera: '🕯️', mecha: '🧵', aroma: '🌿', lana: '🧶' };
+            ctx.font = `${Math.max(12, Math.round(16 * s))}px sans-serif`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(iconos[m.tipo] || '✨', p.x, p.y + 1 * s);
+          }
+        });
       }
     }
 
-    // Vecinos extra
+    // Vecinos extra 3D
     if (Array.isArray(this.extraNpcs)) {
       for (const v of this.extraNpcs) {
         if (!v) continue;
-        this.drawNPC(ctx, v.x, v.y, v.color, PALETA.grisCalido, '');
+        renderQueue.push({
+          sortY: v.y,
+          draw: () => this.drawNPC(ctx, v.x, v.y, v.color, PALETA.grisCalido, '', proj)
+        });
       }
     }
 
-    // NPC principal de la ocasión
+    // NPC principal de la ocasión 3D
     const nivel = NIVELES[this.currentLevelIdx];
     if (nivel && nivel.npc && this.npcPos && typeof this.npcPos.x === 'number' && typeof this.npcPos.y === 'number') {
-      this.drawNPC(
-        ctx,
-        this.npcPos.x,
-        this.npcPos.y,
-        nivel.npc.colorRopa,
-        nivel.npc.colorCabello,
-        this.missionPhase === 3 ? '!' : ''
-      );
+      renderQueue.push({
+        sortY: this.npcPos.y,
+        draw: () =>
+          this.drawNPC(
+            ctx,
+            this.npcPos.x,
+            this.npcPos.y,
+            nivel.npc.colorRopa,
+            nivel.npc.colorCabello,
+            this.missionPhase === 3 ? '!' : '',
+            proj
+          )
+      });
     }
 
-    // Obstáculos (cajas de regalos genéricos)
+    // Obstáculos 3D (cajas de regalos genéricos)
     if (Array.isArray(this.obstacles)) {
       for (const obs of this.obstacles) {
         if (obs && typeof obs.draw === 'function') {
-          obs.draw(ctx);
+          renderQueue.push({
+            sortY: obs.y,
+            draw: () => obs.draw(ctx, proj)
+          });
         }
       }
     }
 
-    // Jugador (siempre dibujado después del mapa)
+    // Jugador 3D (ordenado por profundidad junto con los demás objetos del mundo)
     if (this.player && typeof this.player.draw === 'function') {
-      this.player.draw(ctx, this.missionPhase === 3);
+      renderQueue.push({
+        sortY: this.player.y,
+        draw: () => this.player.draw(ctx, this.missionPhase === 3, proj)
+      });
     }
 
-    // Letrero contextual sobre objeto interactuable
+    renderQueue.sort((a, b) => a.sortY - b.sortY);
+    for (const item of renderQueue) {
+      item.draw();
+    }
+
+    // Letrero contextual 3D sobre objeto interactuable
     if (this.state === 'PLAYING' && this.nearInteractable && !this.dialogueActive) {
       const promptText = this.isTouchDevice ? 'Toca Interactuar' : 'Presiona E';
-      const px = this.nearInteractable.x;
-      const py = this.nearInteractable.y - 34;
+      const pPrompt = proj(this.nearInteractable.x, this.nearInteractable.y, 46);
+      const px = pPrompt.x;
+      const py = pPrompt.y;
 
       ctx.font = '700 12px Nunito, sans-serif';
       const w = ctx.measureText(promptText).width + 18;
@@ -2364,18 +3073,17 @@ class AmarumiGame {
       ctx.fillText(promptText, px, py);
     }
 
-    // Textos flotantes
+    // Textos flotantes 3D
     if (Array.isArray(this.floatingTexts)) {
       for (const ft of this.floatingTexts) {
         if (!ft) continue;
+        const pFt = proj(ft.x, ft.y, 38);
         ctx.font = '700 13px Comfortaa, sans-serif';
         ctx.textAlign = 'center';
         ctx.fillStyle = ft.color;
-        ctx.fillText(ft.text, ft.x, ft.y);
+        ctx.fillText(ft.text, pFt.x, pFt.y);
       }
     }
-
-    ctx.restore();
 
     // Tinte suave de hora dorada sobre la escena
     ctx.fillStyle = 'rgba(218, 141, 115, 0.08)';
@@ -2386,44 +3094,33 @@ class AmarumiGame {
     }
   }
 
-  drawNPC(ctx, x, y, colorRopa, colorCabello, badge) {
-    ctx.fillStyle = 'rgba(74, 69, 66, 0.18)';
-    ctx.beginPath();
-    ctx.ellipse(x, y + 14, 12, 5, 0, 0, Math.PI * 2);
-    ctx.fill();
+  drawNPC(ctx, x, y, colorRopa, colorCabello, badge, proj = null) {
+    const p = proj ? proj(x, y, 0) : { x, y, scale: 1 };
+    const s = p.scale;
+    const sx = p.x;
+    const sy = p.y;
 
-    ctx.fillStyle = colorRopa;
-    ctx.beginPath();
-    ctx.roundRect(x - 10, y - 2, 20, 16, 7);
-    ctx.fill();
-
-    ctx.fillStyle = '#F3D8C7';
-    ctx.beginPath();
-    ctx.arc(x, y - 10, 10, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = colorCabello;
-    ctx.beginPath();
-    ctx.arc(x, y - 13, 10, Math.PI, 0);
-    ctx.fill();
-
-    ctx.fillStyle = PALETA.grisCalido;
-    ctx.beginPath();
-    ctx.arc(x - 3, y - 9, 1.4, 0, Math.PI * 2);
-    ctx.arc(x + 3, y - 9, 1.4, 0, Math.PI * 2);
-    ctx.fill();
+    drawRealisticPerson(ctx, sx, sy, s, {
+      ropa: colorRopa,
+      bufanda: PALETA.crema,
+      pelo: colorCabello,
+      pantalon: PALETA.verdeOliva,
+      walkPhase: 0,
+      esCabelloLargo: colorRopa !== PALETA.verdeOliva,
+      llevaDetalle: false
+    });
 
     if (badge) {
-      const bob = Math.sin(this.elapsedSec * 5) * 3;
+      const bob = Math.sin(this.elapsedSec * 5) * 3 * s;
       ctx.fillStyle = PALETA.terracota;
       ctx.beginPath();
-      ctx.arc(x, y - 30 + bob, 9, 0, Math.PI * 2);
+      ctx.arc(sx, sy - 58 * s + bob, 9.5 * s, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = PALETA.crema;
-      ctx.font = '700 12px Comfortaa, sans-serif';
+      ctx.font = `700 ${Math.max(10, Math.round(12 * s))}px Comfortaa, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(badge, x, y - 30 + bob);
+      ctx.fillText(badge, sx, sy - 58 * s + bob);
     }
   }
 

@@ -109,6 +109,13 @@
         <p class="game-subtitle">la misión de las emociones</p>
         <p class="game-slogan">“Detalles que encienden emociones”</p>
 
+        <div id="menu-top-record" class="top-record-pill hidden"></div>
+
+        <div class="player-name-field">
+          <label for="player-name-input" class="section-label">Tu nombre o apodo (para el récord):</label>
+          <input id="player-name-input" class="text-input nav-item" type="text" maxlength="18" placeholder="Ej: Sofía" autocomplete="off" />
+        </div>
+
         <div class="character-select" role="radiogroup" aria-label="Elige tu personaje">
           <p class="section-label">Elige quién repartirá los detalles hoy:</p>
           <div class="char-options">
@@ -130,6 +137,7 @@
           <div class="menu-secondary-row">
             <button id="btn-howto" class="btn btn-secondary nav-item" type="button">Cómo jugar</button>
             <button id="btn-collection" class="btn btn-secondary nav-item" type="button">Colección de detalles</button>
+            <button id="btn-records" class="btn btn-secondary nav-item" type="button">Récords</button>
           </div>
           <button id="btn-exit" class="btn btn-text nav-item" type="button">Salir</button>
         </div>
@@ -297,6 +305,17 @@
       </div>
     </section>
 
+    <!-- PANTALLA 10: TABLA DE RÉCORDS -->
+    <section id="screen-records" class="overlay-screen hidden" role="dialog" aria-labelledby="records-title">
+      <div class="panel stitched-card records-panel">
+        <div class="brand-badge">Salón de la Fama • Amarumi</div>
+        <h2 id="records-title">Récords del Pueblo</h2>
+        <p class="collection-sub">Quienes han encendido más emociones en Chía.</p>
+        <ol id="records-list" class="records-list"></ol>
+        <button id="btn-records-close" class="btn btn-secondary nav-item" type="button">Cerrar</button>
+      </div>
+    </section>
+
     <!-- PANTALLA 8: FIN DEL JUEGO Y PREMIO -->
     <section id="screen-game-end" class="overlay-screen hidden" role="dialog" aria-labelledby="game-end-title">
       <div class="panel stitched-card game-end-panel">
@@ -305,6 +324,7 @@
         <p class="game-end-sub">
           Recorriste Chía demostrando que un detalle hecho con el corazón vale más que mil regalos genéricos.
         </p>
+        <p id="game-end-record" class="game-end-record"></p>
 
         <div class="ideal-kit-box stitched-soft">
           <div id="ideal-kit-art" class="ideal-kit-art"></div>
