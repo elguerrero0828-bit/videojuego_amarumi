@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Amarumi: la misión de las emociones</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Comfortaa:wght@500;700&family=Nunito:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="game-container">
+    <!-- Lienzo principal del juego 2D -->
+    <canvas id="game-canvas" aria-label="Mundo 2D de Amarumi"></canvas>
+
+    <!-- HUD durante la partida -->
+    <header id="hud" class="hidden" aria-live="polite">
+      <div class="hud-left">
+        <div class="hud-pill chispas-pill" title="Chispas acumuladas">
+          <svg class="icon-flame" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 2C12 2 7 7.2 7 12.5C7 15.8 9.2 18.5 12 18.5C14.8 18.5 17 15.8 17 12.5C17 10.2 15.6 8 14.5 6.8C14.5 8.5 13.5 9.6 12.6 9.8C13.4 7.4 12 2 12 2Z" fill="#D9B26F" stroke="#585E3E" stroke-width="1.3" stroke-linejoin="round"/>
+            <path d="M12 10.5C10.8 12 10.2 13.4 10.2 14.6C10.2 15.8 11 16.7 12 16.7C13 16.7 13.8 15.8 13.8 14.6C13.8 13.4 13.2 12 12 10.5Z" fill="#FAF5EC"/>
+          </svg>
+          <span id="hud-chispas">0</span>
+        </div>
+        <div class="hud-mission-card stitched-soft">
+          <div class="hud-level-row">
+            <span id="hud-level">Nivel 1/6</span>
+            <span class="dot-sep">•</span>
+            <span id="hud-occasion">Cumpleaños</span>
+          </div>
+          <div id="hud-mission-text" class="hud-mission-text">Misión 1: Recolecta materiales</div>
+        </div>
+      </div>
+
+      <div class="hud-center">
+        <div class="hud-pill timer-pill" id="hud-timer-pill">
+          <svg class="icon-small" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="13" r="8" fill="none" stroke="#585E3E" stroke-width="2"/>
+            <path d="M12 9V13L14.8 14.8M9.5 3H14.5" stroke="#585E3E" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+          <span id="hud-timer">02:00</span>
+        </div>
+      </div>
+
+      <div class="hud-right">
+        <div class="minimap-frame stitched-soft">
+          <canvas id="minimap-canvas" width="104" height="78" aria-label="Minimapa del pueblo"></canvas>
+        </div>
+        <div class="hud-actions">
+          <button id="btn-mute" class="icon-btn" type="button" aria-label="Silenciar o activar sonido (M)" title="Sonido (M)">
+            <svg id="icon-sound-on" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 9V15H8L13 19V5L8 9H4Z" fill="#585E3E"/>
+              <path d="M16.5 8.5C17.8 9.8 17.8 14.2 16.5 15.5M19 6C21.5 8.5 21.5 15.5 19 18" fill="none" stroke="#585E3E" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+            <svg id="icon-sound-off" class="hidden" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 9V15H8L13 19V5L8 9H4Z" fill="#585E3E"/>
+              <path d="M16.5 9.5L21 14.5M21 9.5L16.5 14.5" stroke="#C86E53" stroke-width="2.2" stroke-linecap="round"/>
+            </svg>
+          </button>
+          <button id="btn-pause" class="icon-btn" type="button" aria-label="Pausar juego (P o Esc)" title="Pausa (P)">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="6" y="5" width="4" height="14" rx="1.5" fill="#585E3E"/>
+              <rect x="14" y="5" width="4" height="14" rx="1.5" fill="#585E3E"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Ventana flotante no bloqueante al entregar un detalle -->
+    <aside id="delivery-toast" class="delivery-toast hidden stitched-card" aria-live="polite">
+      <div id="delivery-toast-art" class="delivery-toast-art"></div>
+      <div class="delivery-toast-info">
+        <span class="toast-tag">Detalle entregado</span>
+        <h4 id="delivery-toast-name">Vela artesanal</h4>
+        <p id="delivery-toast-desc">Encendiste una emoción especial.</p>
+      </div>
+    </aside>
+
+    <!-- Cuadro de diálogo cálido -->
+    <section id="dialogue-box" class="dialogue-box hidden stitched-card" role="dialog" aria-label="Diálogo">
+      <div class="dialogue-avatar" id="dialogue-avatar"></div>
+      <div class="dialogue-content">
+        <h3 id="dialogue-speaker" class="dialogue-speaker">Personaje</h3>
+        <p id="dialogue-text" class="dialogue-text">Texto del diálogo...</p>
+        <span id="dialogue-hint" class="dialogue-hint">Presiona Espacio o Enter para continuar</span>
+      </div>
+    </section>
+
+    <!-- Controles táctiles para celular -->
+    <div id="touch-controls" class="touch-controls hidden">
+      <div id="joystick-zone" class="joystick-zone" aria-label="Joystick de movimiento">
+        <div class="joystick-base">
+          <div id="joystick-knob" class="joystick-knob"></div>
+        </div>
+      </div>
+      <button id="btn-interact" class="btn-interact" type="button" aria-label="Interactuar">
+        <span>Interactuar</span>
+      </button>
+    </div>
+
+    <!-- PANTALLA 1: MENÚ PRINCIPAL -->
+    <section id="screen-menu" class="overlay-screen" role="dialog" aria-labelledby="menu-title">
+      <div class="panel stitched-card menu-panel">
+        <div class="brand-badge">Chía, Cundinamarca • Artesanal</div>
+        <h1 id="menu-title" class="game-title">Amarumi</h1>
+        <p class="game-subtitle">la misión de las emociones</p>
+        <p class="game-slogan">“Detalles que encienden emociones”</p>
+
+        <div class="character-select" role="radiogroup" aria-label="Elige tu personaje">
+          <p class="section-label">Elige quién repartirá los detalles hoy:</p>
+          <div class="char-options">
+            <button type="button" class="char-card nav-item selected" data-char="camila" aria-pressed="true">
+              <div class="char-preview" id="preview-camila"></div>
+              <span class="char-name">Camila</span>
+              <span class="char-role">Tejedora alegre</span>
+            </button>
+            <button type="button" class="char-card nav-item" data-char="mateo" aria-pressed="false">
+              <div class="char-preview" id="preview-mateo"></div>
+              <span class="char-name">Mateo</span>
+              <span class="char-role">Cerero creativo</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="menu-buttons">
+          <button id="btn-play" class="btn btn-primary nav-item" type="button">Jugar</button>
+          <div class="menu-secondary-row">
+            <button id="btn-howto" class="btn btn-secondary nav-item" type="button">Cómo jugar</button>
+            <button id="btn-collection" class="btn btn-secondary nav-item" type="button">Colección de detalles</button>
+          </div>
+          <button id="btn-exit" class="btn btn-text nav-item" type="button">Salir</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- PANTALLA 2: CÓMO JUGAR -->
+    <section id="screen-howto" class="overlay-screen hidden" role="dialog" aria-labelledby="howto-title">
+      <div class="panel stitched-card howto-panel">
+        <h2 id="howto-title">Cómo jugar</h2>
+        <p class="howto-intro">
+          Recorre el pueblo de Chía al atardecer, reúne materiales artesanales, personaliza cada detalle en el taller y entrégalo a tiempo evitando las cajas de regalos genéricos.
+        </p>
+
+        <div class="howto-grid">
+          <div class="howto-box">
+            <h3>En computador</h3>
+            <ul class="controls-list">
+              <li><span class="key-cap">W A S D</span> o <span class="key-cap">Flechas</span> Moverse</li>
+              <li><span class="key-cap">E</span> o <span class="key-cap">Espacio</span> Interactuar / Recoger / Entregar</li>
+              <li><span class="key-cap">Espacio</span> o <span class="key-cap">Enter</span> Avanzar diálogos y elegir</li>
+              <li><span class="key-cap">P</span> o <span class="key-cap">Esc</span> Pausa &nbsp;|&nbsp; <span class="key-cap">M</span> Silencio</li>
+            </ul>
+          </div>
+          <div class="howto-box">
+            <h3>En celular</h3>
+            <ul class="controls-list">
+              <li><span class="touch-pill">Joystick</span> Desliza a la izquierda para caminar</li>
+              <li><span class="touch-pill">Interactuar</span> Toca a la derecha cerca de objetos o personas</li>
+              <li><span class="touch-pill">Toque</span> Toca el diálogo o las opciones para elegir</li>
+              <li><span class="touch-pill">Botones</span> Pausa y silencio arriba a la derecha</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="howto-tip">
+          Las <strong>chispas doradas</strong> se recogen al caminar sobre ellas. Úsalas en la <strong>Tienda Amarumi</strong> del pueblo para mejorar tu velocidad, mochila e imán.
+        </div>
+
+        <button id="btn-howto-ok" class="btn btn-primary nav-item" type="button">Entendido</button>
+      </div>
+    </section>
+
+    <!-- PANTALLA 3: MINIJUEGO DE PERSONALIZACIÓN -->
+    <section id="screen-minigame" class="overlay-screen hidden" role="dialog" aria-labelledby="minigame-title">
+      <div class="panel stitched-card minigame-panel">
+        <div class="minigame-header">
+          <span class="brand-badge" id="minigame-occasion-tag">Ocasión: Cumpleaños</span>
+          <h2 id="minigame-title">Taller de Personalización</h2>
+          <p id="minigame-subtitle">Arma un detalle único con amor y dedicación</p>
+        </div>
+
+        <div class="minigame-body">
+          <div class="minigame-preview-col">
+            <div class="preview-stage stitched-soft">
+              <div id="minigame-art" class="minigame-art"></div>
+              <p id="minigame-product-name" class="preview-product-name">Detalle personalizado</p>
+              <p id="minigame-card-preview" class="preview-card-quote">“Con cariño desde Chía”</p>
+            </div>
+          </div>
+
+          <div class="minigame-options-col">
+            <div class="option-group">
+              <label>1. Tipo y aroma de vela:</label>
+              <div class="option-pills" id="opt-aroma"></div>
+            </div>
+            <div class="option-group">
+              <label>2. Color del amigurumi:</label>
+              <div class="option-pills" id="opt-color"></div>
+            </div>
+            <div class="option-group">
+              <label>3. Mensaje de la tarjeta:</label>
+              <div class="option-pills" id="opt-mensaje"></div>
+            </div>
+            <div class="option-group">
+              <label>4. Empaque artesanal:</label>
+              <div class="option-pills" id="opt-empaque"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="minigame-footer">
+          <button id="btn-craft-confirm" class="btn btn-primary nav-item" type="button">Armar detalle</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- PANTALLA 4: TIENDA AMARUMI -->
+    <section id="screen-shop" class="overlay-screen hidden" role="dialog" aria-labelledby="shop-title">
+      <div class="panel stitched-card shop-panel">
+        <div class="shop-header">
+          <h2 id="shop-title">Tienda Amarumi</h2>
+          <div class="hud-pill chispas-pill">
+            <svg class="icon-flame" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 2C12 2 7 7.2 7 12.5C7 15.8 9.2 18.5 12 18.5C14.8 18.5 17 15.8 17 12.5C17 10.2 15.6 8 14.5 6.8C14.5 8.5 13.5 9.6 12.6 9.8C13.4 7.4 12 2 12 2Z" fill="#D9B26F" stroke="#585E3E" stroke-width="1.3"/>
+            </svg>
+            <span id="shop-chispas">0</span>
+          </div>
+        </div>
+        <p class="shop-desc">Invierte tus chispas en mejoras para repartir más emociones por Chía.</p>
+        <div id="shop-items" class="shop-items"></div>
+        <button id="btn-shop-close" class="btn btn-secondary nav-item" type="button">Volver al pueblo</button>
+      </div>
+    </section>
+
+    <!-- PANTALLA 5: PAUSA -->
+    <section id="screen-pause" class="overlay-screen hidden" role="dialog" aria-labelledby="pause-title">
+      <div class="panel stitched-card pause-panel">
+        <h2 id="pause-title">Pausa</h2>
+        <p class="pause-sub">Tómate un respiro con aroma a vela artesanal.</p>
+
+        <div class="volume-control">
+          <label for="volume-slider">Volumen de música y sonidos</label>
+          <input id="volume-slider" type="range" min="0" max="100" value="65" class="nav-item" />
+        </div>
+
+        <div class="pause-buttons">
+          <button id="btn-resume" class="btn btn-primary nav-item" type="button">Reanudar</button>
+          <button id="btn-restart-level" class="btn btn-secondary nav-item" type="button">Reiniciar nivel</button>
+          <button id="btn-pause-howto" class="btn btn-secondary nav-item" type="button">Cómo jugar</button>
+          <button id="btn-back-menu" class="btn btn-secondary nav-item" type="button">Volver al menú</button>
+          <button id="btn-pause-exit" class="btn btn-text nav-item" type="button">Salir del juego</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- PANTALLA 6: FIN DE NIVEL -->
+    <section id="screen-level-end" class="overlay-screen hidden" role="dialog" aria-labelledby="level-end-title">
+      <div class="panel stitched-card level-end-panel">
+        <span class="brand-badge" id="level-end-occasion">Ocasión completada</span>
+        <h2 id="level-end-title">¡Misión cumplida!</h2>
+        <div id="level-end-stars" class="stars-row" aria-label="Calificación en estrellas"></div>
+        <p id="level-end-message" class="level-end-message"></p>
+
+        <div id="level-end-badge" class="badge-unlock hidden stitched-soft">
+          <div class="badge-icon">🏅</div>
+          <div>
+            <strong>¡Insignia desbloqueada: Corazón Artesanal!</strong>
+            <p>Has completado la mitad del camino. Sigue llevando detalles que transforman momentos en recuerdos.</p>
+          </div>
+        </div>
+
+        <div class="stats-grid">
+          <div class="stat-box">
+            <span class="stat-label">Puntaje</span>
+            <strong id="level-end-score">0</strong>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">Chispas ganadas</span>
+            <strong id="level-end-chispas">+0</strong>
+          </div>
+        </div>
+
+        <button id="btn-next-level" class="btn btn-primary nav-item" type="button">Siguiente ocasión</button>
+      </div>
+    </section>
+
+    <!-- PANTALLA 7: COLECCIÓN DE DETALLES -->
+    <section id="screen-collection" class="overlay-screen hidden" role="dialog" aria-labelledby="collection-title">
+      <div class="panel stitched-card collection-panel">
+        <h2 id="collection-title">Colección de detalles</h2>
+        <p class="collection-sub">Cada ocasión desbloquea una creación artesanal única de Amarumi.</p>
+        <div id="collection-grid" class="collection-grid"></div>
+        <button id="btn-collection-close" class="btn btn-secondary nav-item" type="button">Cerrar</button>
+      </div>
+    </section>
+
+    <!-- PANTALLA 8: FIN DEL JUEGO Y PREMIO -->
+    <section id="screen-game-end" class="overlay-screen hidden" role="dialog" aria-labelledby="game-end-title">
+      <div class="panel stitched-card game-end-panel">
+        <div class="brand-badge">6/6 Ocasiones Completadas</div>
+        <h2 id="game-end-title">Gracias por encender emociones</h2>
+        <p class="game-end-sub">
+          Recorriste Chía demostrando que un detalle hecho con el corazón vale más que mil regalos genéricos.
+        </p>
+
+        <div class="ideal-kit-box stitched-soft">
+          <div id="ideal-kit-art" class="ideal-kit-art"></div>
+          <div class="ideal-kit-info">
+            <span class="toast-tag">Tu kit ideal Amarumi</span>
+            <h3 id="ideal-kit-title">Kit Emociones</h3>
+            <p id="ideal-kit-desc"></p>
+          </div>
+        </div>
+
+        <div class="reward-card">
+          <p class="reward-title">Tu premio especial: <strong id="reward-percent">10%</strong> de descuento</p>
+          <div class="coupon-row">
+            <code id="reward-code" class="coupon-code">AMARUMI10</code>
+            <button id="btn-copy-code" class="btn btn-small nav-item" type="button">Copiar código</button>
+          </div>
+          <p id="copy-feedback" class="copy-feedback" aria-live="polite"></p>
+          <p id="reward-validity" class="reward-validity">Válido hasta: --/--/----</p>
+          <p id="reward-store-note" class="reward-store-note"></p>
+        </div>
+
+        <div class="end-cta-row">
+          <a id="btn-visit-store" class="btn btn-primary nav-item" href="#" target="_blank" rel="noopener noreferrer">Visitar Amarumi</a>
+          <a id="btn-survey" class="btn btn-secondary nav-item hidden" href="#" target="_blank" rel="noopener noreferrer">Ayúdanos a mejorar: responde 1 minuto</a>
+        </div>
+
+        <div id="social-links-row" class="social-links-row hidden"></div>
+
+        <button id="btn-play-again" class="btn btn-text nav-item" type="button">Jugar de nuevo</button>
+      </div>
+    </section>
+
+    <!-- PANTALLA 9: SALIDA DEL JUEGO -->
+    <section id="screen-exit" class="overlay-screen hidden" role="dialog" aria-labelledby="exit-title">
+      <div class="panel stitched-card exit-panel">
+        <div class="brand-badge">Amarumi • Chía</div>
+        <h2 id="exit-title">¡Hasta pronto!</h2>
+        <p class="game-end-sub">
+          Gracias por compartir detalles que encienden emociones. Ya puedes cerrar esta pestaña o ventana del navegador cuando quieras.
+        </p>
+        <button id="btn-exit-back" class="btn btn-primary nav-item" type="button">Volver al menú</button>
+      </div>
+    </section>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>
